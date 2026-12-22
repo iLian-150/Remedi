@@ -14,6 +14,7 @@ from sqlalchemy import or_
 from ..config import settings
 from ..database import SessionLocal
 from ..models import (
+    Assignment,
     AssignmentGradingAnswer,
     AssignmentGradingCheckpoint,
     AssignmentGradingJob,
@@ -166,6 +167,14 @@ def _grade_job(job_id: int) -> None:
         if not claimed:
             return
         db.refresh(job)
+        if db.get(Assignment, job.assignment_id) is None:
+            job.status = "cancelled"
+            job.error = "作业已删除，已停止批改。"
+            job.next_attempt_at = None
+            job.updated_at = datetime.now()
+            db.commit()
+            logger.info("作业已删除，停止后台批改（job_id=%s）", job_id)
+            return
         from ..agent.subjects import build_subject_context
         answers = db.query(AssignmentGradingAnswer).filter_by(job_id=job.id).all()
         questions = db.query(Question).filter(
@@ -361,7 +370,7 @@ def _grade_job(job_id: int) -> None:
         sqlite_detail = (
             str(database_error)[:200]
             if getattr(database_error, "sqlite_errorname", None)
-            else "unavailable"
+            else "no_sqlite_detail"
         )
         root = exc
         seen = set()

@@ -7,7 +7,7 @@ from sqlalchemy import inspect, text
 
 from app import database
 from app.auth import require_student
-from app.models import AssignmentGradingAnswer, AssignmentGradingCheckpoint, AssignmentGradingJob, ClassroomMember, Question, Submission, User
+from app.models import Assignment, AssignmentGradingAnswer, AssignmentGradingCheckpoint, AssignmentGradingJob, ClassroomMember, Question, Submission, User
 from app.routers import student, student_assignment_image
 from app.services import assignment_grading
 import smoke_diagram_jobs as fixtures
@@ -112,6 +112,26 @@ class AssignmentAnswerUploadTests(unittest.TestCase):
             self.assertEqual(db.get(AssignmentGradingJob, job_id).status, "completed")
             self.assertEqual(db.query(Submission).count(), 1)
         self.assertEqual(provider.diagnose_homework_image.call_count, 2)
+
+    def test_deleted_assignment_stops_retrying_and_keeps_answers(self):
+        self.client.put(self.answer_url, files={"file": ("answer.jpg", b"image", "image/jpeg")})
+        with patch.object(student.assignment_grading_svc, "enqueue"):
+            self.client.post(f"/api/student/assignments/{self.assignment_id}/submit")
+        with self.sessions() as db:
+            job_id = db.query(AssignmentGradingJob).filter_by(assignment_id=self.assignment_id).one().id
+            db.query(Question).filter_by(assignment_id=self.assignment_id).delete()
+            db.query(Assignment).filter_by(id=self.assignment_id).delete()
+            db.commit()
+        with patch.object(assignment_grading, "SessionLocal", self.sessions), \
+             patch.object(assignment_grading, "get_provider") as provider:
+            assignment_grading._grade_job(job_id)
+            self.assertIsNone(assignment_grading._next_ready_job_id())
+            provider.assert_not_called()
+        with self.sessions() as db:
+            job = db.get(AssignmentGradingJob, job_id)
+            self.assertEqual(job.status, "cancelled")
+            self.assertIsNone(job.next_attempt_at)
+            self.assertEqual(db.query(AssignmentGradingAnswer).filter_by(job_id=job_id).count(), 1)
 
     def test_failed_grading_retries_without_student_session_and_finishes_once(self):
         self.client.put(self.answer_url, files={"file": ("answer.jpg", b"image", "image/jpeg")})

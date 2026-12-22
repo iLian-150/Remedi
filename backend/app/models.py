@@ -757,7 +757,7 @@ class AssignmentGradingJob(Base):
     assignment_id = Column(Integer, ForeignKey("assignments.id"), nullable=False, index=True)
     student_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     status = Column(String(16), nullable=False, default="draft",
-                    comment="draft | queued | processing | completed | failed")
+                    comment="draft | queued | processing | completed | failed | cancelled")
     progress = Column(Integer, nullable=False, default=0)
     total_questions = Column(Integer, nullable=False, default=0)
     error = Column(String(500), nullable=True)
